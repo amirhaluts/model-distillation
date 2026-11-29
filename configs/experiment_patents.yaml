@@ -20,7 +20,7 @@ train:
 generation:
   temperature: 1.0
   max_new_tokens: 256
-  batch_size: 32
+  batch_size: 16           # 32 OOMed on long description prompts (L4)
 
 training:
   objectives: [ce, fkl, rkl, tv]
