@@ -16,6 +16,9 @@ faster.
 2026, arXiv:2609.24150) train drafts on general-domain data with full logits. This project adds three things:
 a niche domain, offline top-k logit storage budgets, and a domain-vs-general traffic trade-off.
 
+Background theory lives in [docs/](docs/README.md). Start with
+[speculative decoding and α](docs/01_speculative_decoding.md).
+
 ## Data
 [HUPD](https://huggingface.co/datasets/HUPD/hupd), the Harvard USPTO Patent Dataset (CC-BY-SA-4.0). It
 holds USPTO applications filed 2004–2018 with title, abstract, claims and full description. The pilot uses
