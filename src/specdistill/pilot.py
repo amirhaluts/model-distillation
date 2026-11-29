@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import time
 from pathlib import Path
@@ -198,6 +199,9 @@ def main(argv: list[str] | None = None) -> None:
     for name in (STAGES if args.stage == "all" else [args.stage]):
         t0 = time.time()
         STAGES[name](cfg, out)
+        gc.collect()  # release the previous stage's models before the next loads its own
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         print(f"[{name}] done in {time.time() - t0:.1f}s")
 
 
