@@ -9,11 +9,12 @@ description = "Distilling domain-specialized draft models for speculative decodi
 requires-python = ">=3.10"
 dependencies = [
   "torch>=2.3",
-  "transformers>=4.51",
+  "transformers>=4.56",
   "accelerate>=0.30",
   "huggingface_hub>=0.23",
   "numpy",
   "pandas",
+  "pyarrow",
   "pyyaml",
   "tqdm",
 ]

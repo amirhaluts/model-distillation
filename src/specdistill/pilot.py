@@ -26,7 +26,7 @@ from tqdm.auto import tqdm
 
 from . import data as D
 from .acceptance import expected_tokens_empirical, expected_tokens_iid, token_alpha
-from .models import check_same_vocab, load_model, load_tokenizer
+from .models import check_same_vocab, load_model, load_tokenizer, require_gpu_memory
 from .prompts import CONTROL_TASKS, PATENT_TASKS, to_chat_ids
 
 
@@ -79,6 +79,7 @@ def stage_generate(cfg: dict, out: Path) -> None:
         return
 
     gc = cfg["generation"]
+    require_gpu_memory([cfg["teacher"]])
     tok = load_tokenizer(cfg.get("tokenizer", cfg["teacher"]))
     tok.padding_side = "left"
     model = load_model(cfg["teacher"], tok, cfg.get("dtype", "bfloat16"))
@@ -131,6 +132,7 @@ def stage_score(cfg: dict, out: Path) -> None:
         print("[score] nothing to do")
         return
 
+    require_gpu_memory([cfg["teacher"], cfg["student"]])
     tok = load_tokenizer(cfg.get("tokenizer", cfg["teacher"]))
     teacher = load_model(cfg["teacher"], tok, cfg.get("dtype", "bfloat16"))
     student = load_model(cfg["student"], tok, cfg.get("dtype", "bfloat16"))

@@ -38,12 +38,40 @@ def load_model(name: str, tokenizer, dtype: str = "bfloat16", device: str | None
             max_position_embeddings=4096,
             tie_word_embeddings=False,  # tied random weights make argmax = input token for any seed
         )
-        model = Qwen3ForCausalLM(cfg).to(torch.float32)
+        model = Qwen3ForCausalLM(cfg).to(torch.float32).to(device)
     else:
-        model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=DTYPES[dtype])
-    model.to(device)
+        # device_map loads weights straight onto the GPU instead of staging a full copy in CPU RAM
+        kw = {"device_map": device} if device.startswith("cuda") else {}
+        model = AutoModelForCausalLM.from_pretrained(name, dtype=DTYPES[dtype], **kw)
+        model.to(device)
     model.eval()
     return model
+
+
+def weights_bytes(name: str) -> int:
+    """Size of a Hub model's safetensors weights (0 for tiny-random test models)."""
+    if name.startswith("tiny-random"):
+        return 0
+    from huggingface_hub import HfApi
+
+    info = HfApi().model_info(name, files_metadata=True)
+    return sum(s.size or 0 for s in info.siblings if s.rfilename.endswith(".safetensors"))
+
+
+def require_gpu_memory(names: list[str], headroom_gb: float = 2.5) -> None:
+    """Fail fast, before any download, if the GPU cannot hold these models."""
+    if not torch.cuda.is_available():
+        return
+    need = sum(weights_bytes(n) for n in names) / 2**30 + headroom_gb
+    total = torch.cuda.get_device_properties(0).total_memory / 2**30
+    gpu = torch.cuda.get_device_name(0)
+    if total < need:
+        raise SystemExit(
+            f"GPU {gpu} has {total:.1f} GiB but {' + '.join(names)} needs about {need:.1f} GiB "
+            f"(weights + {headroom_gb} GiB working memory). In Colab use Runtime -> Change runtime "
+            "type -> L4 GPU (or A100)."
+        )
+    print(f"[gpu] {gpu}: {total:.1f} GiB, need ~{need:.1f} GiB, ok")
 
 
 def check_same_vocab(teacher, student) -> None:

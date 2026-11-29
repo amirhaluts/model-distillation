@@ -95,16 +95,18 @@ def load_patents(source: str, n: int, seed: int, split: str | None = "eval", **k
 
 
 def load_control_wikitext(n: int, seed: int, min_chars: int = 1500) -> list[dict]:
-    """General-domain control: Wikipedia articles from WikiText-103 (test split)."""
+    """General-domain control: Wikipedia articles from WikiText-103 (test + validation)."""
     import pandas as pd
     from huggingface_hub import hf_hub_download
 
-    path = hf_hub_download(
-        repo_id="Salesforce/wikitext",
-        filename="wikitext-103-raw-v1/test-00000-of-00001.parquet",
-        repo_type="dataset",
-    )
-    lines = pd.read_parquet(path)["text"].tolist()
+    lines: list[str] = []
+    for split in ("test", "validation"):  # each has ~60 articles; together they cover n=100
+        path = hf_hub_download(
+            repo_id="Salesforce/wikitext",
+            filename=f"wikitext-103-raw-v1/{split}-00000-of-00001.parquet",
+            repo_type="dataset",
+        )
+        lines += pd.read_parquet(path)["text"].tolist()
     # Articles start with a " = Title = " line (single '=' on each side).
     articles, cur = [], []
     for line in lines:
