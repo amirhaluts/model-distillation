@@ -1,0 +1,24 @@
+# CPU smoke test: tiny random models on the real Qwen3 tokenizer, fixture patents.
+tokenizer: Qwen/Qwen3-0.6B   # only the tokenizer files are downloaded
+teacher: tiny-random:0
+student: tiny-random:1
+dtype: float32
+out_dir: runs/smoke
+
+data:
+  source: tests/fixtures/patents.jsonl
+  n_per_task: 3
+  split: null               # fixture is tiny; no train/eval filtering
+  seed: 0
+
+tasks: [claims_from_abstract, continue_description]
+control: null
+
+generation:
+  temperature: 1.0
+  max_new_tokens: 16
+  batch_size: 2
+
+scoring:
+  temperatures: [0.0, 1.0]
+  gamma: 5

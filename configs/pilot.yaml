@@ -1,0 +1,23 @@
+# Pilot: baseline acceptance of the untrained draft on patent vs general traffic.
+# Runs on a Colab L4 (24 GB): teacher in bf16 (~16.4 GB) + draft (~1.2 GB).
+teacher: Qwen/Qwen3-8B
+student: Qwen/Qwen3-0.6B
+dtype: bfloat16
+out_dir: runs/pilot
+
+data:
+  source: hupd_sample        # HUPD Jan-2016 sample (~388 MB download)
+  n_per_task: 100
+  seed: 0
+
+tasks: [claims_from_abstract, continue_description]
+control: wikitext            # general-domain control task; null to skip
+
+generation:
+  temperature: 1.0           # pure temperature sampling (no top-k / top-p)
+  max_new_tokens: 256
+  batch_size: 16
+
+scoring:
+  temperatures: [0.0, 1.0]   # 0.0 = greedy verification
+  gamma: 5                   # draft tokens per verification step
