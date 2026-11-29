@@ -46,8 +46,8 @@ python -m specdistill.pilot --config configs/smoke.yaml
 Real pilot: open `notebooks/01_pilot.ipynb` in Colab on an L4 (about 1 GPU-hour).
 
 ## Roadmap
-1. **Pilot:** baseline alpha of the untrained draft on patent vs general traffic.
+1. **Pilot** (done, docs/04): baseline alpha of the untrained draft on patent vs general traffic. Hebrew screen (done, docs/05).
 2. **Teacher top-k logit extraction** (k ≤ 128) on HUPD train patents and teacher generations.
-3. **Objectives:** CE, sequence-level KD, forward KL, reverse KL, TV / window-TV.
+3. **Objectives** (done, docs/06): CE, forward KL, reverse KL, TV. Reverse KL / TV win under sampling (+0.094 alpha on descriptions).
 4. **Top-k sweep** and handling of the leftover mass, against a full-vocabulary online reference.
 5. **Evaluation:** alpha on domain and general traffic, plus wall-clock speedup with assisted generation.

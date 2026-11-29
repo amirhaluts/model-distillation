@@ -9,4 +9,4 @@ Background notes for the project, written to be read in order.
 | 03 | Top-k teacher logits: storage, tail-mass handling, bias | planned |
 | 04 | [Pilot results: baseline α on patent vs general traffic](04_pilot_results.md) | done |
 | 05 | [Hebrew screen: Hebrew Wikipedia and Knesset](05_hebrew_screen.md) | done |
-| 06 | [Full experiment on patents: objectives vs acceptance](06_experiment_patents.md) | running |
+| 06 | [Full experiment on patents: objectives vs acceptance](06_experiment_patents.md) | done |
