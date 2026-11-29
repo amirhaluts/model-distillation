@@ -1,0 +1,37 @@
+# Full experiment on patent traffic: distill Qwen3-0.6B toward Qwen3-8B, then re-measure acceptance.
+# Eval prompts are identical to the pilot (docs/04): same loaders, split "eval", seed 0, n=100.
+# Runs on one 24 GB+ GPU (Colab L4 / A100 / G4). ~2-2.5 GPU-hours on an L4.
+teacher: Qwen/Qwen3-8B
+student: Qwen/Qwen3-0.6B
+dtype: bfloat16
+out_dir: runs/experiment_patents
+
+eval:
+  tasks: [claims_from_abstract, continue_description, continue_wikipedia]   # English Wikipedia = forgetting check
+  n_per_task: 100
+  seed: 0
+
+train:
+  tasks: [claims_from_abstract, continue_description]
+  n_per_task: 600          # HUPD train split only (patent-level hash split); overlap with eval is checked
+  seed: 1
+  topk: 64                 # teacher log-probs stored per token
+
+generation:
+  temperature: 1.0
+  max_new_tokens: 256
+  batch_size: 32
+
+training:
+  objectives: [ce, fkl, rkl, tv]
+  k: 64
+  lr: 2.0e-5
+  epochs: 2
+  micro_batch: 4
+  grad_accum: 4            # 16 sequences per optimizer step
+  max_len: 1024
+  seed: 0
+
+scoring:
+  temperatures: [0.0, 1.0]
+  gamma: 5
