@@ -3,6 +3,8 @@ initialised Qwen3 on the real tokenizer, for CPU smoke tests."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -52,6 +54,8 @@ def weights_bytes(name: str) -> int:
     """Size of a Hub model's safetensors weights (0 for tiny-random test models)."""
     if name.startswith("tiny-random"):
         return 0
+    if Path(name).is_dir():  # a locally saved (trained) model
+        return sum(f.stat().st_size for f in Path(name).glob("*.safetensors"))
     from huggingface_hub import HfApi
 
     info = HfApi().model_info(name, files_metadata=True)

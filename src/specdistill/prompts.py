@@ -70,15 +70,27 @@ def _load_patents(dc: dict) -> list[dict]:
     return list(_patents(dc.get("source", "hupd_sample"), dc["n_per_task"], dc["seed"], dc.get("split", "eval")))
 
 
+def _load_wiki_he(dc: dict) -> list[dict]:
+    shard = D.HE_WIKI_TRAIN_FILE if dc.get("split") == "train" else D.HE_WIKI_FILE
+    return D.load_hebrew_wikipedia(dc["n_per_task"], dc["seed"], shard=shard)
+
+
+def _load_knesset(dc: dict) -> list[dict]:
+    if dc.get("split") != "train":
+        return D.load_knesset_passages(dc["n_per_task"], dc["seed"])
+    # training: skip every protocol used by the evaluation prompts (same loader, eval settings)
+    ev = D.load_knesset_passages(dc.get("eval_n", 100), dc.get("eval_seed", 0))
+    return D.load_knesset_passages(dc["n_per_task"], dc["seed"], exclude=frozenset(e["protocol"] for e in ev),
+                                   per_protocol=dc.get("per_protocol", 4))
+
+
 TASKS: dict[str, Task] = {
     "claims_from_abstract": Task("patent", _load_patents, claims_from_abstract, "application_number", ("cpc_label",)),
     "continue_description": Task("patent", _load_patents, continue_description, "application_number", ("cpc_label",)),
     "continue_wikipedia": Task("general-en", lambda dc: D.load_control_wikitext(dc["n_per_task"], dc["seed"]),
                                continue_wikipedia),
-    "continue_wikipedia_he": Task("general-he", lambda dc: D.load_hebrew_wikipedia(dc["n_per_task"], dc["seed"]),
-                                  continue_wikipedia_he),
-    "continue_knesset": Task("parliament-he", lambda dc: D.load_knesset_passages(dc["n_per_task"], dc["seed"]),
-                             continue_knesset),
+    "continue_wikipedia_he": Task("general-he", _load_wiki_he, continue_wikipedia_he),
+    "continue_knesset": Task("parliament-he", _load_knesset, continue_knesset),
 }
 
 

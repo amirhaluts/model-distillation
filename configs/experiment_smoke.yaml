@@ -1,0 +1,30 @@
+# CPU smoke test of the full experiment with tiny random models and a handful of Hebrew prompts.
+tokenizer: Qwen/Qwen3-0.6B
+teacher: tiny-random:0
+student: tiny-random:1
+dtype: float32
+out_dir: runs/experiment_smoke
+
+eval:
+  tasks: [continue_wikipedia_he, continue_knesset]
+  n_per_task: 2
+  seed: 0
+
+train:
+  tasks: [continue_wikipedia_he, continue_knesset]
+  n_per_task: 4
+  seed: 1
+  topk: 8
+
+generation: {temperature: 1.0, max_new_tokens: 12, batch_size: 4}
+
+training:
+  objectives: [ce, fkl, rkl, tv]
+  k: 8
+  lr: 1.0e-4
+  epochs: 1
+  micro_batch: 2
+  grad_accum: 2
+  max_len: 1024
+
+scoring: {temperatures: [0.0, 1.0], gamma: 5}

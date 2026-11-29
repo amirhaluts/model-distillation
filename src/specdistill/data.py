@@ -128,18 +128,20 @@ def load_control_wikitext(n: int, seed: int, min_chars: int = 1500) -> list[dict
 
 # ------------------------------------------------------------------ Hebrew
 HE_WIKI_REPO = "wikimedia/wikipedia"
-HE_WIKI_FILE = "20231101.he/train-00003-of-00004.parquet"  # ~195 MB, one of 4 shards
+HE_WIKI_FILE = "20231101.he/train-00003-of-00004.parquet"  # ~195 MB; evaluation shard
+HE_WIKI_TRAIN_FILE = "20231101.he/train-00002-of-00004.parquet"  # disjoint articles for training
 
 KNESSET_REPO = "HaifaCLGroup/KnessetCorpus"  # CC-BY-SA-4.0, University of Haifa
 KNESSET_PLENARY_PREFIX = "protocols_sentences/plenary_protocols/data/"
 
 
-def load_hebrew_wikipedia(n: int, seed: int, min_chars: int = 2000) -> list[dict]:
-    """Hebrew Wikipedia articles (one parquet shard), reproducibly sampled."""
+def load_hebrew_wikipedia(n: int, seed: int, min_chars: int = 2000, shard: str = HE_WIKI_FILE) -> list[dict]:
+    """Hebrew Wikipedia articles (one parquet shard), reproducibly sampled. Train and
+    eval use different shards, so they never share an article."""
     import pandas as pd
     from huggingface_hub import hf_hub_download
 
-    path = hf_hub_download(repo_id=HE_WIKI_REPO, filename=HE_WIKI_FILE, repo_type="dataset")
+    path = hf_hub_download(repo_id=HE_WIKI_REPO, filename=shard, repo_type="dataset")
     df = pd.read_parquet(path, columns=["id", "title", "text"])
     df = df[df["text"].str.len() >= min_chars]
     df = df.sample(n=min(n, len(df)), random_state=seed)
@@ -166,9 +168,11 @@ def _knesset_turns(protocol: dict) -> list[tuple[str, str]]:
     return [(spk, " ".join(ts)) for spk, ts in turns]
 
 
-def load_knesset_passages(n: int, seed: int, min_words: int = 400) -> list[dict]:
+def load_knesset_passages(n: int, seed: int, min_words: int = 400, exclude: frozenset = frozenset(),
+                          per_protocol: int = 1) -> list[dict]:
     """Passages of consecutive speaker turns from Knesset plenary protocols
-    (.docx sources, non-OCR). One passage per protocol."""
+    (.docx sources, non-OCR). `exclude` holds protocol names to skip (the eval set);
+    `per_protocol` > 1 takes several non-overlapping windows from each protocol."""
     import bz2
 
     from huggingface_hub import HfApi, hf_hub_download
@@ -183,6 +187,8 @@ def load_knesset_passages(n: int, seed: int, min_words: int = 400) -> list[dict]
     for f in files:
         if len(out) >= n:
             break
+        if Path(f).name.removesuffix(".jsonl.bz2") in exclude:
+            continue
         path = hf_hub_download(repo_id=KNESSET_REPO, filename=f, repo_type="dataset")
         with bz2.open(path, "rt", encoding="utf-8") as fh:
             protocol = json.loads(fh.read())
@@ -191,15 +197,27 @@ def load_knesset_passages(n: int, seed: int, min_words: int = 400) -> list[dict]
         turns = [t for t in _knesset_turns(protocol) if t[0] and len(t[1].split()) >= 5]
         if len(turns) < 10:
             continue
-        start = rng.randrange(len(turns) // 2)  # skip-ahead into the session, keep room after
-        lines, words = [], 0
-        for spk, text in turns[start:]:
-            lines.append(f"{spk}:\n{text}")
-            words += len(text.split())
-            if words >= min_words:
-                break
-        if words < min_words:
-            continue
-        out.append({"id": f"knesset-{protocol.get('protocol_name', Path(f).name)}",
-                    "date": str(protocol.get("protocol_date", ""))[:10], "text": "\n\n".join(lines)})
+        name = protocol.get("protocol_name", Path(f).name)
+        date = str(protocol.get("protocol_date", ""))[:10]
+        if per_protocol == 1:
+            starts = [rng.randrange(len(turns) // 2)]  # skip-ahead into the session, keep room after
+        else:
+            starts = list(range(0, len(turns), max(1, len(turns) // per_protocol)))[:per_protocol]
+        used_until = -1
+        for w, start in enumerate(starts):
+            if start <= used_until or len(out) >= n:
+                continue
+            lines, words, end = [], 0, start
+            for end in range(start, len(turns)):
+                spk, text = turns[end]
+                lines.append(f"{spk}:\n{text}")
+                words += len(text.split())
+                if words >= min_words:
+                    break
+            if words < min_words:
+                continue
+            used_until = end + 8  # leave room for the continuation the teacher writes
+            suffix = "" if per_protocol == 1 else f"#{w}"
+            out.append({"id": f"knesset-{name}{suffix}", "protocol": name, "date": date,
+                        "text": "\n\n".join(lines)})
     return out

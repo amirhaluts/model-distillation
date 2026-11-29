@@ -1,0 +1,38 @@
+# Full experiment: distill Qwen3-0.6B toward Qwen3-8B on Hebrew traffic, then re-measure acceptance.
+# Runs on one 24 GB+ GPU (Colab L4 / A100 / G4). ~2 GPU-hours on an L4.
+teacher: Qwen/Qwen3-8B
+student: Qwen/Qwen3-0.6B
+dtype: bfloat16
+out_dir: runs/experiment_he
+reuse_eval_from: /content/runs/hebrew_screen   # same eval prompts as the Hebrew screen; skipped if absent
+
+eval:
+  tasks: [continue_wikipedia_he, continue_knesset, continue_wikipedia]   # English = forgetting check
+  n_per_task: 100
+  seed: 0
+
+train:
+  tasks: [continue_wikipedia_he, continue_knesset]
+  n_per_task: 600          # train split only; never overlaps the eval prompts (checked)
+  seed: 1
+  per_protocol: 4          # Knesset windows per protocol
+  topk: 64                 # teacher log-probs stored per token
+
+generation:
+  temperature: 1.0
+  max_new_tokens: 256
+  batch_size: 32
+
+training:
+  objectives: [ce, fkl, rkl, tv]
+  k: 64
+  lr: 2.0e-5
+  epochs: 2
+  micro_batch: 4
+  grad_accum: 4            # 16 sequences per optimizer step
+  max_len: 1024
+  seed: 0
+
+scoring:
+  temperatures: [0.0, 1.0]
+  gamma: 5
