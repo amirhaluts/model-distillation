@@ -24,10 +24,9 @@ import torch
 import yaml
 from tqdm.auto import tqdm
 
-from . import data as D
 from .acceptance import expected_tokens_empirical, expected_tokens_iid, token_alpha
 from .models import check_same_vocab, load_model, load_tokenizer, require_gpu_memory
-from .prompts import CONTROL_TASKS, PATENT_TASKS, to_chat_ids
+from .prompts import build_prompts, to_chat_ids
 
 
 # ----------------------------------------------------------------------------- io
@@ -49,20 +48,10 @@ def stage_data(cfg: dict, out: Path) -> None:
     if path.exists():
         print(f"[data] {path} exists, skipping")
         return
-    dc = cfg["data"]
-    patents = D.load_patents(dc["source"], n=dc["n_per_task"], seed=dc["seed"], split=dc.get("split", "eval"))
-    print(f"[data] loaded {len(patents)} patents")
-    rows = []
-    for task in cfg["tasks"]:
-        fn = PATENT_TASKS[task]
-        for p in patents:
-            rows.append({"id": f"{task}/{p['application_number']}", "task": task, "domain": "patent",
-                         "cpc": p.get("cpc_label", ""), "prompt": fn(p)})
-    if cfg.get("control"):
-        wiki = D.load_control_wikitext(n=dc["n_per_task"], seed=dc["seed"])
-        for w in wiki:
-            rows.append({"id": f"continue_wikipedia/{w['id']}", "task": "continue_wikipedia",
-                         "domain": "general", "cpc": "", "prompt": CONTROL_TASKS["continue_wikipedia"](w)})
+    tasks = list(cfg["tasks"])
+    if cfg.get("control") and "continue_wikipedia" not in tasks:  # older configs
+        tasks.append("continue_wikipedia")
+    rows = build_prompts(tasks, cfg["data"])
     append_jsonl(path, rows)
     print(f"[data] wrote {len(rows)} prompts -> {path}")
 

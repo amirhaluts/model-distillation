@@ -10,8 +10,7 @@ data:
   n_per_task: 100
   seed: 0
 
-tasks: [claims_from_abstract, continue_description]
-control: wikitext            # general-domain control task; null to skip
+tasks: [claims_from_abstract, continue_description, continue_wikipedia]
 
 generation:
   temperature: 1.0           # pure temperature sampling (no top-k / top-p)

@@ -28,6 +28,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--temperature", default="1.0")
+    ap.add_argument("--samples", type=int, default=0, help="also write N teacher responses per task to samples.md")
     args = ap.parse_args(argv)
     t = args.temperature
     rows = [json.loads(l) for l in Path(args.out_dir, "scores.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -62,6 +63,28 @@ def main(argv: list[str] | None = None) -> None:
             by[(r["task"], (r.get("cpc") or "?")[:1])].append(float(np.mean(r["alpha"][t])))
     for (task, sec), vals in sorted(by.items()):
         print(f"{task:22s} {sec} {CPC_NAMES.get(sec, '?'):28s} n={len(vals):3d}  alpha={np.mean(vals):.3f}")
+
+    if args.samples:
+        write_samples(Path(args.out_dir), rows, args.samples, t)
+
+
+def write_samples(out: Path, scores: list[dict], k: int, t: str) -> None:
+    """Teacher responses (with each sequence's mean alpha) for a human to read."""
+    alpha = {r["id"]: float(np.mean(r["alpha"][t])) for r in scores}
+    gens = [json.loads(l) for l in (out / "generations.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    nl = "\n"
+    parts = [f"# Teacher samples ({k} per task, mean alpha at T={t}){nl}"]
+    for task in sorted({g["task"] for g in gens}):
+        parts.append(f"{nl}## {task}{nl}")
+        for g in [g for g in gens if g["task"] == task][:k]:
+            tail = g["prompt"][-400:].replace(nl, nl + "> ")
+            a = alpha.get(g["id"], float("nan"))
+            parts.append(
+                f"{nl}### {g['id']} (alpha {a:.3f}){nl}{nl}**Prompt (last 400 chars):**{nl}{nl}> ...{tail}"
+                f"{nl}{nl}**Teacher response:**{nl}{nl}{g['response']}{nl}"
+            )
+    (out / "samples.md").write_text("".join(parts), encoding="utf-8")
+    print(f"{nl}wrote {out / 'samples.md'}")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import tarfile
 from pathlib import Path
 from typing import Iterator
@@ -123,3 +124,82 @@ def load_control_wikitext(n: int, seed: int, min_chars: int = 1500) -> list[dict
     rng = random.Random(seed)
     rng.shuffle(articles)
     return [{"id": f"wiki-{i}", "text": a} for i, a in enumerate(articles[:n])]
+
+
+# ------------------------------------------------------------------ Hebrew
+HE_WIKI_REPO = "wikimedia/wikipedia"
+HE_WIKI_FILE = "20231101.he/train-00003-of-00004.parquet"  # ~195 MB, one of 4 shards
+
+KNESSET_REPO = "HaifaCLGroup/KnessetCorpus"  # CC-BY-SA-4.0, University of Haifa
+KNESSET_PLENARY_PREFIX = "protocols_sentences/plenary_protocols/data/"
+
+
+def load_hebrew_wikipedia(n: int, seed: int, min_chars: int = 2000) -> list[dict]:
+    """Hebrew Wikipedia articles (one parquet shard), reproducibly sampled."""
+    import pandas as pd
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(repo_id=HE_WIKI_REPO, filename=HE_WIKI_FILE, repo_type="dataset")
+    df = pd.read_parquet(path, columns=["id", "title", "text"])
+    df = df[df["text"].str.len() >= min_chars]
+    df = df.sample(n=min(n, len(df)), random_state=seed)
+    # drop MediaWiki magic words such as __NOTOC__ (Hebrew: __ללא_תוכן__) left on their own line
+    magic = re.compile(r"(?m)^__\S+__[ \t]*(?:\r?\n|$)")
+    return [{"id": f"hewiki-{r.id}", "title": r.title, "text": magic.sub("", r.text).strip()}
+            for r in df.itertuples()]
+
+
+def _knesset_turns(protocol: dict) -> list[tuple[str, str]]:
+    """Group a protocol's ordered sentences into (speaker, text) turns."""
+    turns: list[tuple[str, list[str]]] = []
+    last = None
+    for s in protocol.get("protocol_sentences", []):
+        key = s.get("turn_num_in_protocol")
+        text = (s.get("sentence_text") or "").strip()
+        if not text:
+            continue
+        if key != last:
+            turns.append((s.get("speaker_name") or "", [text]))
+            last = key
+        else:
+            turns[-1][1].append(text)
+    return [(spk, " ".join(ts)) for spk, ts in turns]
+
+
+def load_knesset_passages(n: int, seed: int, min_words: int = 400) -> list[dict]:
+    """Passages of consecutive speaker turns from Knesset plenary protocols
+    (.docx sources, non-OCR). One passage per protocol."""
+    import bz2
+
+    from huggingface_hub import HfApi, hf_hub_download
+
+    files = sorted(
+        f for f in HfApi().list_repo_files(KNESSET_REPO, repo_type="dataset")
+        if f.startswith(KNESSET_PLENARY_PREFIX) and f.endswith(".docx.jsonl.bz2")
+    )
+    rng = random.Random(seed)
+    rng.shuffle(files)
+    out: list[dict] = []
+    for f in files:
+        if len(out) >= n:
+            break
+        path = hf_hub_download(repo_id=KNESSET_REPO, filename=f, repo_type="dataset")
+        with bz2.open(path, "rt", encoding="utf-8") as fh:
+            protocol = json.loads(fh.read())
+        if str(protocol.get("is_ocr_output")).lower() == "true":
+            continue
+        turns = [t for t in _knesset_turns(protocol) if t[0] and len(t[1].split()) >= 5]
+        if len(turns) < 10:
+            continue
+        start = rng.randrange(len(turns) // 2)  # skip-ahead into the session, keep room after
+        lines, words = [], 0
+        for spk, text in turns[start:]:
+            lines.append(f"{spk}:\n{text}")
+            words += len(text.split())
+            if words >= min_words:
+                break
+        if words < min_words:
+            continue
+        out.append({"id": f"knesset-{protocol.get('protocol_name', Path(f).name)}",
+                    "date": str(protocol.get("protocol_date", ""))[:10], "text": "\n\n".join(lines)})
+    return out

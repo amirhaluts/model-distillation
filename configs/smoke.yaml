@@ -12,7 +12,6 @@ data:
   seed: 0
 
 tasks: [claims_from_abstract, continue_description]
-control: null
 
 generation:
   temperature: 1.0

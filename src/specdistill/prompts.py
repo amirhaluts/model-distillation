@@ -1,13 +1,23 @@
-"""Prompt builders. Each task mimics one kind of traffic a patent-drafting
-service would send to the large model (the "domain traffic")."""
+"""Tasks: each turns a corpus into prompts that mimic one kind of traffic a
+service would send to the large model. Configs list tasks by name."""
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Callable
+
+from . import data as D
+
 
 def _head_words(text: str, n_words: int) -> str:
-    return " ".join(text.split()[:n_words])
+    """First n words, keeping the original whitespace (newlines, speaker turns)."""
+    m = list(re.finditer(r"\S+", text))
+    return text if len(m) <= n_words else text[: m[n_words - 1].end()]
 
 
+# ------------------------------------------------------------------ prompt text
 def claims_from_abstract(p: dict) -> str:
     return (
         "Draft a set of patent claims for the following invention. Start with an "
@@ -24,18 +34,68 @@ def continue_description(p: dict, n_words: int = 300) -> str:
 
 
 def continue_wikipedia(w: dict, n_words: int = 300) -> str:
-    """Control task with the same shape as continue_description, general domain."""
     return (
         "Continue the following text in the same style. Output only the continuation.\n\n"
         + _head_words(w["text"], n_words)
     )
 
 
-PATENT_TASKS = {
-    "claims_from_abstract": claims_from_abstract,
-    "continue_description": continue_description,
+def continue_wikipedia_he(w: dict, n_words: int = 250) -> str:
+    return "המשך את הטקסט הבא באותו סגנון. כתוב רק את ההמשך.\n\n" + _head_words(w["text"], n_words)
+
+
+def continue_knesset(k: dict, n_words: int = 250) -> str:
+    return (
+        "להלן קטע מפרוטוקול של ישיבת מליאת הכנסת. המשך את הפרוטוקול באותו סגנון "
+        "ובאותו מבנה (שם הדובר ואחריו דבריו). כתוב רק את ההמשך.\n\n" + _head_words(k["text"], n_words)
+    )
+
+
+# ---------------------------------------------------------------- task registry
+@dataclass(frozen=True)
+class Task:
+    domain: str
+    load: Callable[[dict], list[dict]]  # data config -> records
+    prompt: Callable[[dict], str]
+    id_key: str = "id"
+    meta: tuple[str, ...] = ()
+
+
+@lru_cache(maxsize=4)
+def _patents(source: str, n: int, seed: int, split):
+    return tuple(D.load_patents(source, n=n, seed=seed, split=split))
+
+
+def _load_patents(dc: dict) -> list[dict]:
+    return list(_patents(dc.get("source", "hupd_sample"), dc["n_per_task"], dc["seed"], dc.get("split", "eval")))
+
+
+TASKS: dict[str, Task] = {
+    "claims_from_abstract": Task("patent", _load_patents, claims_from_abstract, "application_number", ("cpc_label",)),
+    "continue_description": Task("patent", _load_patents, continue_description, "application_number", ("cpc_label",)),
+    "continue_wikipedia": Task("general-en", lambda dc: D.load_control_wikitext(dc["n_per_task"], dc["seed"]),
+                               continue_wikipedia),
+    "continue_wikipedia_he": Task("general-he", lambda dc: D.load_hebrew_wikipedia(dc["n_per_task"], dc["seed"]),
+                                  continue_wikipedia_he),
+    "continue_knesset": Task("parliament-he", lambda dc: D.load_knesset_passages(dc["n_per_task"], dc["seed"]),
+                             continue_knesset),
 }
-CONTROL_TASKS = {"continue_wikipedia": continue_wikipedia}
+
+
+def build_prompts(task_names: list[str], dc: dict) -> list[dict]:
+    rows = []
+    for name in task_names:
+        task = TASKS[name]
+        for rec in task.load(dc):
+            rows.append({
+                "id": f"{name}/{rec[task.id_key]}",
+                "task": name,
+                "domain": task.domain,
+                "cpc": rec.get("cpc_label", ""),
+                "prompt": task.prompt(rec),
+            })
+        print(f"[data] {name}: {sum(r['task'] == name for r in rows)} prompts")
+    return rows
 
 
 def to_chat_ids(tokenizer, user_text: str) -> list[int]:
