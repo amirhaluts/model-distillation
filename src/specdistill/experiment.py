@@ -2,11 +2,14 @@
 
 Stages (resumable; everything under cfg.out_dir):
   eval_data  eval/        prompts + teacher responses for the eval tasks (reused from a screen run if given)
-  train_data train/       prompts from the *train* split + teacher responses
-  topk       train/topk/  teacher top-k log-probs for every response token (sharded .pt)
-  train      students/<objective>/   one fine-tuned draft per objective
+  train_data train/<set>/       prompts from the *train* split + teacher responses, per training set
+  topk       train/<set>/topk/  teacher top-k log-probs for every response token (sharded .pt)
+  train      students/<draft>/  one fine-tuned draft per entry of `drafts` (objective + mix of sets)
   eval       eval_runs/<name>/       exact alpha of the base draft and of every trained draft
   report     results.md / results.json
+
+Config: either one training set (`train` + `training.objectives`, stored in train/) or several
+(`train_sets: {name: {tasks, n_per_task, seed}}` + `topk` + `drafts: [{name, objective, sets: {name: fraction}}]`).
 
 Usage:
   python -m specdistill.experiment --config configs/experiment_he.yaml --stage all
@@ -44,6 +47,26 @@ def _free() -> None:
         torch.cuda.empty_cache()
 
 
+# ------------------------------------------------------------ config helpers
+def _train_sets(cfg: dict) -> dict[str, dict]:
+    """name -> set config. The legacy single `train` block is the set named ''."""
+    return cfg["train_sets"] if "train_sets" in cfg else {"": cfg["train"]}
+
+
+def _set_dir(out: Path, name: str) -> Path:
+    return out / "train" / name if name else out / "train"
+
+
+def _topk(cfg: dict) -> int:
+    return cfg["topk"] if "train_sets" in cfg else cfg["train"]["topk"]
+
+
+def _drafts(cfg: dict) -> list[dict]:
+    if "drafts" in cfg:
+        return cfg["drafts"]
+    return [{"name": o, "objective": o, "sets": {"": 1.0}} for o in cfg["training"]["objectives"]]
+
+
 # ---------------------------------------------------------------------- data
 def stage_eval_data(cfg: dict, out: Path) -> None:
     d = out / "eval"
@@ -60,36 +83,40 @@ def stage_eval_data(cfg: dict, out: Path) -> None:
 
 
 def stage_train_data(cfg: dict, out: Path) -> None:
-    d = out / "train"
-    d.mkdir(parents=True, exist_ok=True)
-    tr = cfg["train"]
-    data = {k: v for k, v in tr.items() if k not in ("tasks", "topk")} | {
-        "split": "train", "eval_n": cfg["eval"]["n_per_task"], "eval_seed": cfg["eval"]["seed"]}
-    sub = _sub(cfg, tasks=tr["tasks"], data=data)
-    stage_data(sub, d)
     eval_ids = {r["id"] for r in read_jsonl(out / "eval" / "prompts.jsonl")}
-    overlap = eval_ids & {r["id"] for r in read_jsonl(d / "prompts.jsonl")}
-    if overlap:
-        raise SystemExit(f"train/eval overlap: {sorted(overlap)[:5]}")
-    stage_generate(sub, d)
+    for name, tr in _train_sets(cfg).items():
+        d = _set_dir(out, name)
+        d.mkdir(parents=True, exist_ok=True)
+        data = {k: v for k, v in tr.items() if k not in ("tasks", "topk")} | {
+            "split": "train", "eval_n": cfg["eval"]["n_per_task"], "eval_seed": cfg["eval"]["seed"]}
+        sub = _sub(cfg, tasks=tr["tasks"], data=data)
+        stage_data(sub, d)
+        overlap = eval_ids & {r["id"] for r in read_jsonl(d / "prompts.jsonl")}
+        if overlap:
+            raise SystemExit(f"train/eval overlap in set {name!r}: {sorted(overlap)[:5]}")
+        print(f"[train_data] set {name or 'train'}")
+        stage_generate(sub, d)
 
 
 @torch.no_grad()
 def stage_topk(cfg: dict, out: Path) -> None:
-    gens = [g for g in read_jsonl(out / "train" / "generations.jsonl") if g["response_ids"]]
-    k = cfg["train"]["topk"]
-    shard_dir = out / "train" / "topk"
-    shard_dir.mkdir(exist_ok=True)
-    size = 256
-    shards = [gens[i : i + size] for i in range(0, len(gens), size)]
-    todo = [(j, s) for j, s in enumerate(shards) if not (shard_dir / f"shard_{j:04d}.pt").exists()]
+    k, size = _topk(cfg), 256
+    todo = []
+    for name in _train_sets(cfg):
+        d = _set_dir(out, name)
+        gens = [g for g in read_jsonl(d / "generations.jsonl") if g["response_ids"]]
+        shard_dir = d / "topk"
+        shard_dir.mkdir(exist_ok=True)
+        shards = [gens[i : i + size] for i in range(0, len(gens), size)]
+        todo += [(shard_dir / f"shard_{j:04d}.pt", s) for j, s in enumerate(shards)
+                 if not (shard_dir / f"shard_{j:04d}.pt").exists()]
     if not todo:
         print("[topk] nothing to do")
         return
     require_gpu_memory([cfg["teacher"]])
     tok = load_tokenizer(cfg.get("tokenizer", cfg["teacher"]))
     teacher = load_model(cfg["teacher"], tok, cfg.get("dtype", "bfloat16"))
-    for j, shard in tqdm(todo, desc="topk shards"):
+    for path, shard in tqdm(todo, desc="topk shards"):
         rec = {"ids": [], "prompt_ids": [], "response_ids": [], "idx": [], "logp": []}
         for g in shard:
             logp = torch.log_softmax(_response_logits(teacher, g["prompt_ids"], g["response_ids"]).float(), -1)
@@ -99,22 +126,37 @@ def stage_topk(cfg: dict, out: Path) -> None:
             rec["response_ids"].append(g["response_ids"])
             rec["idx"].append(i.to(torch.int32).cpu())
             rec["logp"].append(v.to(torch.float16).cpu())
-        torch.save(rec, shard_dir / f"shard_{j:04d}.pt")
+        torch.save(rec, path)
     del teacher
     _free()
 
 
 # --------------------------------------------------------------------- train
-def _load_examples(out: Path, max_len: int) -> list[dict]:
+def _load_examples(set_dir: Path, max_len: int) -> list[dict]:
     ex = []
-    for p in sorted((out / "train" / "topk").glob("shard_*.pt")):
+    for p in sorted((set_dir / "topk").glob("shard_*.pt")):
         rec = torch.load(p)
         for n in range(len(rec["ids"])):
             pr, rs = rec["prompt_ids"][n], rec["response_ids"][n]
             rs_len = min(len(rs), max_len // 2)
             pr = pr[-(max_len - rs_len):]  # keep the end of the prompt if too long
-            ex.append({"prompt": pr, "resp": rs[:rs_len], "idx": rec["idx"][n][:rs_len].long(),
-                       "logp": rec["logp"][n][:rs_len]})
+            ex.append({"id": rec["ids"][n], "prompt": pr, "resp": rs[:rs_len],
+                       "idx": rec["idx"][n][:rs_len].long(), "logp": rec["logp"][n][:rs_len]})
+    return ex
+
+
+def _mix(out: Path, sets: dict[str, float], max_len: int, seed: int = 0) -> list[dict]:
+    """Training examples for one draft: the given fraction of each set, stratified by task
+    (a fixed random subset, so two drafts using 0.5 of a set see the same half)."""
+    ex = []
+    for name, frac in sets.items():
+        by_task: dict[str, list[dict]] = {}
+        for e in _load_examples(_set_dir(out, name), max_len):
+            by_task.setdefault(e["id"].split("/")[0], []).append(e)
+        for task, items in sorted(by_task.items()):
+            items = sorted(items, key=lambda e: e["id"])
+            random.Random(seed).shuffle(items)
+            ex += items[: round(frac * len(items))]
     return ex
 
 
@@ -138,10 +180,11 @@ def _batch(examples: list[dict], k: int, pad_id: int, device: str):
             to(torch.cat(t_idx)), to(torch.cat(t_logp)))
 
 
-def train_one(cfg: dict, out: Path, objective: str) -> Path:
-    dst = out / "students" / objective
+def train_one(cfg: dict, out: Path, draft: dict) -> Path:
+    name, objective = draft["name"], draft["objective"]
+    dst = out / "students" / name
     if (dst / "DONE").exists():
-        print(f"[train] {objective}: done already")
+        print(f"[train] {name}: done already")
         return dst
     tc = cfg["training"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -153,7 +196,7 @@ def train_one(cfg: dict, out: Path, objective: str) -> Path:
     if tc.get("grad_checkpointing", True) and device == "cuda":
         model.gradient_checkpointing_enable()
 
-    examples = _load_examples(out, tc["max_len"])
+    examples = _mix(out, draft["sets"], tc["max_len"])
     rng = random.Random(tc.get("seed", 0))
     micro, accum, epochs = tc["micro_batch"], tc["grad_accum"], tc["epochs"]
     steps = math.ceil(len(examples) / (micro * accum)) * epochs
@@ -164,8 +207,8 @@ def train_one(cfg: dict, out: Path, objective: str) -> Path:
     body, head = model.model, model.lm_head
     amp = torch.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else torch.autocast("cpu", enabled=False)
     log, step, t0 = [], 0, time.time()
-    print(f"[train] {objective}: {len(examples)} sequences, {steps} optimizer steps, k={tc['k']}")
-    pbar = tqdm(total=steps, desc=f"train {objective}")
+    print(f"[train] {name} ({objective} on {draft['sets']}): {len(examples)} sequences, {steps} steps, k={tc['k']}")
+    pbar = tqdm(total=steps, desc=f"train {name}")
     for _ in range(epochs):
         rng.shuffle(examples)
         batches = [examples[i : i + micro] for i in range(0, len(examples), micro)]
@@ -193,7 +236,7 @@ def train_one(cfg: dict, out: Path, objective: str) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
     model.to(torch.bfloat16).save_pretrained(dst, safe_serialization=True)
     tok.save_pretrained(dst)
-    (dst / "train_log.json").write_text(json.dumps({"objective": objective, "minutes": (time.time() - t0) / 60,
+    (dst / "train_log.json").write_text(json.dumps({"draft": draft, "objective": objective, "minutes": (time.time() - t0) / 60,
                                                     "steps": steps, "log": log}), encoding="utf-8")
     (dst / "DONE").write_text("ok", encoding="utf-8")
     del model, opt
@@ -202,17 +245,17 @@ def train_one(cfg: dict, out: Path, objective: str) -> Path:
 
 
 def stage_train(cfg: dict, out: Path) -> None:
-    for obj in cfg["training"]["objectives"]:
-        train_one(cfg, out, obj)
+    for draft in _drafts(cfg):
+        train_one(cfg, out, draft)
 
 
 # ---------------------------------------------------------------------- eval
 def _students(cfg: dict, out: Path) -> list[tuple[str, str]]:
     runs = [("base", cfg["student"])]
-    for obj in cfg["training"]["objectives"]:
-        d = out / "students" / obj
+    for draft in _drafts(cfg):
+        d = out / "students" / draft["name"]
         if (d / "DONE").exists():
-            runs.append((obj, str(d)))
+            runs.append((draft["name"], str(d)))
     return runs
 
 

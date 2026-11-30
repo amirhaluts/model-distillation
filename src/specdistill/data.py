@@ -95,16 +95,23 @@ def load_patents(source: str, n: int, seed: int, split: str | None = "eval", **k
     return reservoir
 
 
-def load_control_wikitext(n: int, seed: int, min_chars: int = 1500) -> list[dict]:
-    """General-domain control: Wikipedia articles from WikiText-103 (test + validation)."""
+WIKITEXT_EVAL_FILES = ("test-00000-of-00001", "validation-00000-of-00001")  # ~60 articles each
+WIKITEXT_TRAIN_FILES = ("train-00000-of-00002",)  # WikiText's own train split: disjoint articles
+
+
+def load_control_wikitext(n: int, seed: int, min_chars: int = 1500, split: str = "eval") -> list[dict]:
+    """General-domain English: Wikipedia articles from WikiText-103. Evaluation uses the
+    test + validation files; training uses WikiText's train split (no shared articles)."""
     import pandas as pd
     from huggingface_hub import hf_hub_download
 
+    files = WIKITEXT_TRAIN_FILES if split == "train" else WIKITEXT_EVAL_FILES
+    prefix = "wikitrain" if split == "train" else "wiki"
     lines: list[str] = []
-    for split in ("test", "validation"):  # each has ~60 articles; together they cover n=100
+    for name in files:
         path = hf_hub_download(
             repo_id="Salesforce/wikitext",
-            filename=f"wikitext-103-raw-v1/{split}-00000-of-00001.parquet",
+            filename=f"wikitext-103-raw-v1/{name}.parquet",
             repo_type="dataset",
         )
         lines += pd.read_parquet(path)["text"].tolist()
@@ -123,7 +130,25 @@ def load_control_wikitext(n: int, seed: int, min_chars: int = 1500) -> list[dict
     articles = [a for a in articles if len(a) >= min_chars]
     rng = random.Random(seed)
     rng.shuffle(articles)
-    return [{"id": f"wiki-{i}", "text": a} for i, a in enumerate(articles[:n])]
+    return [{"id": f"{prefix}-{i}", "text": a} for i, a in enumerate(articles[:n])]
+
+
+DOLLY_REPO = "databricks/databricks-dolly-15k"  # CC-BY-SA-3.0, human-written instructions
+
+
+def load_dolly(n: int, seed: int) -> list[dict]:
+    """General-domain instructions (open QA, brainstorming, writing, summarization, ...),
+    reproducibly sampled. Used only for training, so there is no eval split."""
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(repo_id=DOLLY_REPO, filename="databricks-dolly-15k.jsonl", repo_type="dataset")
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    recs = [{"id": f"dolly-{i}", "instruction": r["instruction"].strip(), "context": r.get("context", "").strip(),
+             "category": r.get("category", "")} for i, r in enumerate(rows) if r["instruction"].strip()]
+    rng = random.Random(seed)
+    rng.shuffle(recs)
+    return recs[:n]
 
 
 # ------------------------------------------------------------------ Hebrew

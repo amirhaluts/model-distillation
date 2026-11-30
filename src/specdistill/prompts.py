@@ -40,6 +40,11 @@ def continue_wikipedia(w: dict, n_words: int = 300) -> str:
     )
 
 
+def answer_instruction(r: dict) -> str:
+    """A general-domain chat request (Dolly): the instruction, plus its context passage if any."""
+    return r["instruction"] + ("\n\n" + r["context"] if r.get("context") else "")
+
+
 def continue_wikipedia_he(w: dict, n_words: int = 250) -> str:
     return "המשך את הטקסט הבא באותו סגנון. כתוב רק את ההמשך.\n\n" + _head_words(w["text"], n_words)
 
@@ -87,8 +92,10 @@ def _load_knesset(dc: dict) -> list[dict]:
 TASKS: dict[str, Task] = {
     "claims_from_abstract": Task("patent", _load_patents, claims_from_abstract, "application_number", ("cpc_label",)),
     "continue_description": Task("patent", _load_patents, continue_description, "application_number", ("cpc_label",)),
-    "continue_wikipedia": Task("general-en", lambda dc: D.load_control_wikitext(dc["n_per_task"], dc["seed"]),
-                               continue_wikipedia),
+    "continue_wikipedia": Task("general-en", lambda dc: D.load_control_wikitext(
+        dc["n_per_task"], dc["seed"], split=dc.get("split", "eval")), continue_wikipedia),
+    "answer_instruction": Task("general-en", lambda dc: D.load_dolly(dc["n_per_task"], dc["seed"]),
+                               answer_instruction, meta=("category",)),
     "continue_wikipedia_he": Task("general-he", _load_wiki_he, continue_wikipedia_he),
     "continue_knesset": Task("parliament-he", _load_knesset, continue_knesset),
 }

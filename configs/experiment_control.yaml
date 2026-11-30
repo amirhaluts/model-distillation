@@ -1,0 +1,44 @@
+# Domain-vs-style control (docs/07): is the patent gain domain-specific, or generic teacher alignment?
+# Same eval prompts as docs/04 and docs/06. Three drafts, all TV (best under sampling in docs/06),
+# same budget (1,200 sequences, 150 steps):
+#   patent   600 claims + 600 description prompts (HUPD train split)       -- replicates docs/06
+#   general  600 Dolly instructions + 600 WikiText-train continuations     -- same task mix, no patents
+#   mixed    half of each set (300 per task)
+# ~2.5 GPU-hours on an L4.
+teacher: Qwen/Qwen3-8B
+student: Qwen/Qwen3-0.6B
+dtype: bfloat16
+out_dir: runs/experiment_control
+
+eval:
+  tasks: [claims_from_abstract, continue_description, continue_wikipedia]
+  n_per_task: 100
+  seed: 0
+
+train_sets:
+  patent:  {tasks: [claims_from_abstract, continue_description], n_per_task: 600, seed: 1}
+  general: {tasks: [answer_instruction, continue_wikipedia], n_per_task: 600, seed: 1}
+topk: 64
+
+drafts:
+  - {name: patent,  objective: tv, sets: {patent: 1.0}}
+  - {name: general, objective: tv, sets: {general: 1.0}}
+  - {name: mixed,   objective: tv, sets: {patent: 0.5, general: 0.5}}
+
+generation:
+  temperature: 1.0
+  max_new_tokens: 256
+  batch_size: 16
+
+training:
+  k: 64
+  lr: 2.0e-5
+  epochs: 2
+  micro_batch: 4
+  grad_accum: 4
+  max_len: 1024
+  seed: 0
+
+scoring:
+  temperatures: [0.0, 1.0]
+  gamma: 5

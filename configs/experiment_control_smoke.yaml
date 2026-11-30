@@ -1,0 +1,25 @@
+# CPU smoke test of the multi-set experiment (tiny random models, fixture patents).
+tokenizer: Qwen/Qwen3-0.6B
+teacher: tiny-random:0
+student: tiny-random:1
+dtype: float32
+out_dir: runs/experiment_control_smoke
+
+eval:
+  tasks: [claims_from_abstract, continue_wikipedia]
+  n_per_task: 2
+  seed: 0
+  source: tests/fixtures/patents.jsonl
+
+train_sets:
+  patent:  {tasks: [claims_from_abstract], n_per_task: 4, seed: 1, source: tests/fixtures/patents.jsonl}
+  general: {tasks: [answer_instruction, continue_wikipedia], n_per_task: 4, seed: 1}
+topk: 8
+
+drafts:
+  - {name: patent,  objective: tv, sets: {patent: 1.0}}
+  - {name: mixed,   objective: tv, sets: {patent: 0.5, general: 0.5}}
+
+generation: {temperature: 1.0, max_new_tokens: 12, batch_size: 4}
+training: {k: 8, lr: 1.0e-4, epochs: 1, micro_batch: 2, grad_accum: 2, max_len: 1024}
+scoring: {temperatures: [0.0, 1.0], gamma: 5}
