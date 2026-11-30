@@ -114,7 +114,8 @@ training-run variance isn't included.
 
 1. **Domain-vs-style control.** Distill a draft on *general-domain* teacher responses with the same budget, and
    compare its patent α. This separates the patent-specific gain from generic teacher alignment, which is the
-   key question for the "domain-specialized draft" story.
+   key question for the "domain-specialized draft" story. **Done, see [07](07_domain_vs_style.md):** most of the patent gain is
+   domain-specific (about 80% on claims).
 2. **Top-k sweep** (k = 1, 4, 16, 64) with TV / reverse KL. Stored data is already top-64, so it's cheap to
    rerun only the train and eval stages. This answers the original storage question.
 3. **More data and seeds:** 3 seeds, plus 2× and 4× training data, to see whether gains saturate.

@@ -49,5 +49,6 @@ Real pilot: open `notebooks/01_pilot.ipynb` in Colab on an L4 (about 1 GPU-hour)
 1. **Pilot** (done, docs/04): baseline alpha of the untrained draft on patent vs general traffic. Hebrew screen (done, docs/05).
 2. **Teacher top-k logit extraction** (k ≤ 128) on HUPD train patents and teacher generations.
 3. **Objectives** (done, docs/06): CE, forward KL, reverse KL, TV. Reverse KL / TV win under sampling (+0.094 alpha on descriptions).
+   **Domain-vs-style control** (done, docs/07): a general-domain draft gets only 18% of the patent draft's gain on claims (56% on descriptions); a 50/50 mixed draft keeps ~95% of both.
 4. **Top-k sweep** and handling of the leftover mass, against a full-vocabulary online reference.
 5. **Evaluation:** alpha on domain and general traffic, plus wall-clock speedup with assisted generation.
