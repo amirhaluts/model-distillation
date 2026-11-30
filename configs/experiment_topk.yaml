@@ -1,0 +1,46 @@
+# Top-k sweep (docs/08): how many teacher log-probs per token does a draft need?
+# Patent training set as in docs/06-07; the teacher's top-256 is stored once, and each draft's loss uses
+# the first k of them plus one "rest of vocabulary" bucket. ce (text only, no logits) is the k = 0 anchor.
+# ~2.7 GPU-hours on an L4.
+teacher: Qwen/Qwen3-8B
+student: Qwen/Qwen3-0.6B
+dtype: bfloat16
+out_dir: runs/experiment_topk
+
+eval:
+  tasks: [claims_from_abstract, continue_description, continue_wikipedia]
+  n_per_task: 100
+  seed: 0
+
+train_sets:
+  patent: {tasks: [claims_from_abstract, continue_description], n_per_task: 600, seed: 1}
+topk: 256
+
+drafts:
+  - {name: ce,       objective: ce,  sets: {patent: 1.0}}
+  - {name: tv_k1,    objective: tv,  sets: {patent: 1.0}, k: 1}
+  - {name: tv_k4,    objective: tv,  sets: {patent: 1.0}, k: 4}
+  - {name: tv_k16,   objective: tv,  sets: {patent: 1.0}, k: 16}
+  - {name: tv_k64,   objective: tv,  sets: {patent: 1.0}, k: 64}
+  - {name: tv_k256,  objective: tv,  sets: {patent: 1.0}, k: 256}
+  - {name: rkl_k1,   objective: rkl, sets: {patent: 1.0}, k: 1}
+  - {name: rkl_k16,  objective: rkl, sets: {patent: 1.0}, k: 16}
+  - {name: rkl_k256, objective: rkl, sets: {patent: 1.0}, k: 256}
+
+generation:
+  temperature: 1.0
+  max_new_tokens: 256
+  batch_size: 16
+
+training:
+  k: 64
+  lr: 2.0e-5
+  epochs: 2
+  micro_batch: 4
+  grad_accum: 4
+  max_len: 1024
+  seed: 0
+
+scoring:
+  temperatures: [0.0, 1.0]
+  gamma: 5

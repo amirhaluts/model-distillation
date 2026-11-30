@@ -197,6 +197,9 @@ def train_one(cfg: dict, out: Path, draft: dict) -> Path:
     if tc.get("grad_checkpointing", True) and device == "cuda":
         model.gradient_checkpointing_enable()
 
+    k = draft.get("k", tc["k"])  # teacher log-probs used by the loss (<= the stored top-k)
+    if k > _topk(cfg):
+        raise SystemExit(f"draft {name}: k={k} > stored topk={_topk(cfg)}")
     examples = _mix(out, draft["sets"], tc["max_len"])
     rng = random.Random(tc.get("seed", 0))
     micro, accum, epochs = tc["micro_batch"], tc["grad_accum"], tc["epochs"]
@@ -208,7 +211,7 @@ def train_one(cfg: dict, out: Path, draft: dict) -> Path:
     body, head = model.model, model.lm_head
     amp = torch.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else torch.autocast("cpu", enabled=False)
     log, step, t0 = [], 0, time.time()
-    print(f"[train] {name} ({objective} on {draft['sets']}): {len(examples)} sequences, {steps} steps, k={tc['k']}")
+    print(f"[train] {name} ({objective} on {draft['sets']}): {len(examples)} sequences, {steps} steps, k={k}")
     pbar = tqdm(total=steps, desc=f"train {name}")
     for _ in range(epochs):
         rng.shuffle(examples)
@@ -217,7 +220,7 @@ def train_one(cfg: dict, out: Path, draft: dict) -> Path:
             group = batches[bi : bi + accum]
             total = 0.0
             for mb in group:
-                ids, mask, rows, cols, tgt, t_idx, t_logp = _batch(mb, tc["k"], tok.pad_token_id, device)
+                ids, mask, rows, cols, tgt, t_idx, t_logp = _batch(mb, k, tok.pad_token_id, device)
                 with amp:
                     h = body(input_ids=ids, attention_mask=mask).last_hidden_state[rows, cols]
                     logits = head(h)
@@ -237,7 +240,7 @@ def train_one(cfg: dict, out: Path, draft: dict) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
     model.to(torch.bfloat16).save_pretrained(dst, safe_serialization=True)
     tok.save_pretrained(dst)
-    (dst / "train_log.json").write_text(json.dumps({"draft": draft, "objective": objective, "minutes": (time.time() - t0) / 60,
+    (dst / "train_log.json").write_text(json.dumps({"draft": draft, "objective": objective, "k": k, "minutes": (time.time() - t0) / 60,
                                                     "steps": steps, "log": log}), encoding="utf-8")
     (dst / "DONE").write_text("ok", encoding="utf-8")
     del model, opt
@@ -302,7 +305,30 @@ def stage_results(cfg: dict, out: Path) -> dict:
     return runs
 
 
-STAGES = {"eval_data": stage_eval_data, "train_data": stage_train_data, "topk": stage_topk,
+def stage_topk_stats(cfg: dict, out: Path) -> dict:
+    """How much teacher probability the stored top-k covers, per k, plus storage per token
+    (int32 index + fp16 log-prob = 6 bytes per stored entry)."""
+    K = _topk(cfg)
+    ks = sorted({k for k in (1, 4, 16, 64, 256) if k <= K} | {K})
+    stats = {}
+    for name in _train_sets(cfg):
+        mass = {k: [] for k in ks}
+        for p in sorted((_set_dir(out, name) / "topk").glob("shard_*.pt")):
+            for lp in torch.load(p)["logp"]:
+                cum = lp.float().exp().cumsum(-1)  # sorted descending by topk
+                for k in ks:
+                    mass[k].append(cum[:, k - 1])
+        stats[name or "train"] = {
+            str(k): {"mean_mass": float(torch.cat(v).mean()), "p10_mass": float(torch.cat(v).quantile(0.1)),
+                     "bytes_per_token": 6 * k} for k, v in mass.items()}
+    (out / "topk_stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    for s, d in stats.items():
+        print(f"[topk_stats] {s}: " + ", ".join(f"k={k} mass {v['mean_mass']:.3f} (p10 {v['p10_mass']:.3f})"
+                                                for k, v in d.items()))
+    return stats
+
+
+STAGES = {"eval_data": stage_eval_data, "train_data": stage_train_data, "topk": stage_topk, "topk_stats": stage_topk_stats,
           "train": stage_train, "eval": stage_eval, "results": stage_results}
 
 

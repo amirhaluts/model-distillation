@@ -1,0 +1,17 @@
+# CPU smoke test of the top-k sweep (tiny random models, fixture patents + general prompts).
+tokenizer: Qwen/Qwen3-0.6B
+teacher: tiny-random:0
+student: tiny-random:1
+dtype: float32
+out_dir: runs/experiment_topk_smoke
+eval: {tasks: [continue_wikipedia], n_per_task: 2, seed: 0}
+train_sets:
+  general: {tasks: [answer_instruction], n_per_task: 4, seed: 1}
+topk: 16
+drafts:
+  - {name: ce,     objective: ce, sets: {general: 1.0}}
+  - {name: tv_k1,  objective: tv, sets: {general: 1.0}, k: 1}
+  - {name: tv_k16, objective: tv, sets: {general: 1.0}, k: 16}
+generation: {temperature: 1.0, max_new_tokens: 12, batch_size: 4}
+training: {k: 8, lr: 1.0e-4, epochs: 1, micro_batch: 2, grad_accum: 2, max_len: 1024}
+scoring: {temperatures: [0.0, 1.0], gamma: 5}
