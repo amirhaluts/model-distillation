@@ -96,6 +96,7 @@ def stage_train_data(cfg: dict, out: Path) -> None:
             raise SystemExit(f"train/eval overlap in set {name!r}: {sorted(overlap)[:5]}")
         print(f"[train_data] set {name or 'train'}")
         stage_generate(sub, d)
+        _free()  # the teacher from this set must be gone before the next set loads it again
 
 
 @torch.no_grad()

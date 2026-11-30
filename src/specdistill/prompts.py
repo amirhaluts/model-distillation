@@ -40,9 +40,10 @@ def continue_wikipedia(w: dict, n_words: int = 300) -> str:
     )
 
 
-def answer_instruction(r: dict) -> str:
-    """A general-domain chat request (Dolly): the instruction, plus its context passage if any."""
-    return r["instruction"] + ("\n\n" + r["context"] if r.get("context") else "")
+def answer_instruction(r: dict, n_words: int = 300) -> str:
+    """A general-domain chat request (Dolly): the instruction, plus its context passage if any
+    (cut to n_words, like the other tasks' excerpts; a few Dolly contexts run to 2,500 words)."""
+    return r["instruction"] + ("\n\n" + _head_words(r["context"], n_words) if r.get("context") else "")
 
 
 def continue_wikipedia_he(w: dict, n_words: int = 250) -> str:
